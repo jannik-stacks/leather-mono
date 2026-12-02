@@ -110,6 +110,7 @@
     },
     "apps/web": {
       "entry": [
+        "instrument.server.mjs",
         "app/entry.server.tsx",
         "app/entry.client.tsx",
         "app/root.tsx",
