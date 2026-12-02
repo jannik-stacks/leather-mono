@@ -1,10 +1,15 @@
 import type * as ReactModule from 'react';
 
+import { Codec, STACKS_TESTNET } from '@jannik-stacks/kit';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import z from 'zod';
 
 import { generateStacksUnsignedTransaction } from '@leather.io/stacks';
 import { SwapSigningCancelledError } from '@leather.io/state/swap';
 import { createMoney } from '@leather.io/utils';
+
+import { hiroFetchWrapper } from '@app/query/stacks/stacks-client';
 
 import { useSwapDependencies } from './use-swap-dependencies';
 
@@ -144,5 +149,52 @@ describe(useSwapDependencies.name, () => {
     expect(
       dependencies.isSigningCancelledError?.(new Error('User cancelled the signing operation'))
     ).toBe(true);
+  });
+});
+
+describe('Stacks migration vectors: swap broadcast', () => {
+  test('pins swap broadcast request bytes, success, rejection and missing txid', async () => {
+    const vector = z
+      .object({
+        hex: z.string(),
+        apiUrl: z.string(),
+        cases: z.array(
+          z.object({
+            id: z.string(),
+            status: z.number(),
+            body: z.string(),
+            transportError: z.string().optional(),
+            expected: z.unknown(),
+          })
+        ),
+      })
+      .parse(JSON.parse(readFileSync(__dirname + '/vectors/swap-broadcast.json', 'utf8')));
+    const { broadcast } = useSwapDependencies().stacks;
+    const outputs = [];
+    for (const response of vector.cases) {
+      const calls: unknown[] = [];
+      vi.mocked(hiroFetchWrapper).mockImplementation(async (url, init) => {
+        const request = new Request(url, init);
+        calls.push({
+          url: request.url,
+          method: request.method,
+          contentType: request.headers.get('Content-Type'),
+          body: await request.text(),
+        });
+        if (response.transportError) return Promise.reject(new Error(response.transportError));
+        return Promise.resolve(new Response(response.body, { status: response.status }));
+      });
+      try {
+        const result = await broadcast({
+          tx: Codec.Transaction.decode(vector.hex),
+          stacksNetwork: { ...STACKS_TESTNET, client: { baseUrl: vector.apiUrl } },
+        });
+        outputs.push({ result, calls });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        outputs.push({ error: error.message, calls });
+      }
+    }
+    expect(outputs).toEqual(vector.cases.map(response => response.expected));
   });
 });

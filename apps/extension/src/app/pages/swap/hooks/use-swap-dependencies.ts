@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 
 import {
   Codec,
+  ErrorCode,
+  StacksError,
   type StacksNetwork,
   type StacksTransaction,
   createClient,
@@ -60,25 +62,38 @@ async function broadcastStacksTx({
   const { data, error } = await createClient({
     network: stacksNetwork,
     fetch: hiroFetchWrapper,
-  }).api.POST('/v2/transactions', {
-    body: Codec.Transaction.encode(tx),
-    bodySerializer(tx) {
-      return JSON.stringify({ tx });
-    },
-    headers: { 'Content-Type': 'application/json' },
-    parseAs: 'text',
-  });
+  })
+    .api.POST('/v2/transactions', {
+      body: Codec.Transaction.encode(tx),
+      bodySerializer(tx) {
+        return JSON.stringify({ tx });
+      },
+      headers: { 'Content-Type': 'application/json' },
+      parseAs: 'text',
+    })
+    .catch((error: unknown) => {
+      if (
+        error instanceof StacksError &&
+        error.code === ErrorCode.Transport &&
+        error.cause instanceof Error
+      )
+        throw error.cause;
+      throw error;
+    });
   const txid = typeof data === 'string' ? data.replace(/["]+/g, '') : undefined;
   if (typeof data === 'string' && (txid === undefined || !/^(?:0x)?[a-f0-9]{64}$/i.test(txid)))
     throw new Error(data);
-  const response = z
+  const parsedResponse = z
     .object({
       txid: z.string().optional(),
       error: z.string().optional(),
       reason: z.string().optional(),
     })
     .loose()
-    .parse(error ?? { txid });
+    .safeParse(error ?? { txid });
+  if (!parsedResponse.success)
+    throw new Error('Failed to broadcast transaction (unable to parse node response).');
+  const response = parsedResponse.data;
 
   if (response.error !== undefined) {
     throw new Error(response.reason);

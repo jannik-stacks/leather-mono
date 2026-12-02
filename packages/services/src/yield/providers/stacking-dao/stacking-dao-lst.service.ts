@@ -7,7 +7,7 @@ import {
   type StackingDaoLstWithdrawal,
   type StackingDaoReward,
 } from '@leather.io/models';
-import { parseClarityUintResponse } from '@leather.io/stacks';
+import { cleanHex, decodeClarityArgument, parseClarityUintResponse } from '@leather.io/stacks';
 import { baseCurrencyAmountInQuote, createMoney } from '@leather.io/utils';
 
 import { FungibleAssetService } from '../../../assets/fungible-asset.service';
@@ -115,7 +115,7 @@ export class StackingDaoLstService {
   ): Promise<StackingDaoLstWithdrawal[]> {
     const withdrawalNftIds = nftHoldings
       .filter(nft => nft.asset_identifier === lstWithdrawalNftIdentifierMap[lst])
-      .map(nft => Cl.deserialize(nft.value.hex));
+      .map(nft => decodeClarityArgument(cleanHex(nft.value.hex)));
     if (withdrawalNftIds.length === 0) {
       return [];
     }

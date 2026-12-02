@@ -8,6 +8,7 @@ import {
 
 const MAX_TOTAL_STEPS = 290;
 const ADDITIONAL_STEPS = 5;
+const maxClarityUint = (1n << 128n) - 1n;
 
 function resolvePostConditionPrincipal(senderAddress: string, txSenderAddress: string): string {
   return senderAddress === 'tx-sender' ? txSenderAddress : senderAddress;
@@ -30,6 +31,8 @@ function buildPostConditionWithConditionCode(
   amount: string,
   conditionCode: string
 ) {
+  if (!principal.startsWith('S') && !principal.includes('.'))
+    throw new Error(`Invalid contract id: ${principal}`);
   const pc = Pc.principal(principal);
   if (conditionCode === 'less_than_or_equal_to') return pc.willSendLte(amount);
   if (conditionCode === 'greater_than_or_equal_to') return pc.willSendGte(amount);
@@ -72,8 +75,18 @@ export function convertBffApiSimpleSwapToFunctionArgs(
 ): ClarityValue[] {
   const scaledSteps = applyStepScaling(swapParams);
 
-  const tuples = swapParams.map((param, index) =>
-    Cl.tuple({
+  const tuples = swapParams.map((param, index) => {
+    for (const trait of [param.pool_trait, param.x_token_trait, param.y_token_trait]) {
+      if (!trait.startsWith('S')) throw new Error('Invalid c32 address: must start with "S"');
+    }
+    for (const value of [param.amount, param.min_received]) {
+      const amount = BigInt(value);
+      if (amount < 0n)
+        throw new Error('Cannot construct unsigned clarity integer from negative value');
+      if (amount > maxClarityUint)
+        throw new Error(`Cannot construct unsigned clarity integer greater than ${maxClarityUint}`);
+    }
+    return Cl.tuple({
       'pool-trait': Cl.contract(
         `${param.pool_trait.split('.')[0]}.${param.pool_trait.split('.')[1]}`
       ),
@@ -87,8 +100,8 @@ export function convertBffApiSimpleSwapToFunctionArgs(
       'min-received': Cl.uint(param.min_received),
       'x-for-y': Cl.bool(param.x_for_y),
       'max-steps': Cl.uint(scaledSteps[index]),
-    })
-  );
+    });
+  });
 
   return [Cl.list(tuples)];
 }
